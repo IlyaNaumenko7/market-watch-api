@@ -48,4 +48,4 @@ jobs:
         run: mypy app tests
 
       - name: Tests (pytest)
-        run: pytest
+        run: python -m pytest
