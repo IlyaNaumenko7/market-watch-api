@@ -1,4 +1,5 @@
 """Readiness-проба: изолируем БД через подмену зависимости FastAPI."""
+
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
@@ -21,9 +22,7 @@ def _client_with_session(session: AsyncSession) -> AsyncClient:
         yield session
 
     application.dependency_overrides[get_session] = override_session
-    return AsyncClient(
-        transport=ASGITransport(app=application), base_url="http://test"
-    )
+    return AsyncClient(transport=ASGITransport(app=application), base_url="http://test")
 
 
 @pytest.fixture
