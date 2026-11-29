@@ -1,0 +1,111 @@
+"""CRUD для списков наблюдения."""
+
+from __future__ import annotations
+
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.session import get_session
+from app.schemas.pagination import Page, PaginationParams
+from app.schemas.ticker import TickerAdd, TickerRead
+from app.schemas.watchlist import WatchlistCreate, WatchlistRead, WatchlistUpdate
+from app.services import ticker_service, watchlist_service
+
+router = APIRouter(prefix="/watchlists", tags=["watchlists"])
+
+
+@router.post("", response_model=WatchlistRead, status_code=status.HTTP_201_CREATED)
+async def create_watchlist(
+    payload: WatchlistCreate,
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> WatchlistRead:
+    """Создаёт новый список наблюдения."""
+    watchlist = await watchlist_service.create_watchlist(session, payload)
+    return WatchlistRead.model_validate(watchlist)
+
+
+@router.get("", response_model=Page[WatchlistRead])
+async def list_watchlists(
+    session: Annotated[AsyncSession, Depends(get_session)],
+    offset: int = Query(0, ge=0),
+    limit: int = Query(20, ge=1, le=100),
+) -> Page[WatchlistRead]:
+    """Возвращает страницу списков наблюдения."""
+    params = PaginationParams(offset=offset, limit=limit)
+    page = await watchlist_service.list_watchlists(session, params)
+    return Page(
+        items=[WatchlistRead.model_validate(w) for w in page.items],
+        total=page.total,
+        offset=page.offset,
+        limit=page.limit,
+    )
+
+
+@router.get("/{watchlist_id}", response_model=WatchlistRead)
+async def get_watchlist(
+    watchlist_id: Annotated[int, Path(ge=1)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> WatchlistRead:
+    """Возвращает список по id."""
+    watchlist = await watchlist_service.get_watchlist(session, watchlist_id)
+    return WatchlistRead.model_validate(watchlist)
+
+
+@router.patch("/{watchlist_id}", response_model=WatchlistRead)
+async def update_watchlist(
+    payload: WatchlistUpdate,
+    watchlist_id: Annotated[int, Path(ge=1)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> WatchlistRead:
+    """Частично обновляет список."""
+    watchlist = await watchlist_service.update_watchlist(session, watchlist_id, payload)
+    return WatchlistRead.model_validate(watchlist)
+
+
+@router.delete("/{watchlist_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_watchlist(
+    watchlist_id: Annotated[int, Path(ge=1)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> None:
+    """Удаляет список наблюдения и все его привязки к тикерам."""
+    await watchlist_service.delete_watchlist(session, watchlist_id)
+
+
+@router.post(
+    "/{watchlist_id}/tickers",
+    response_model=TickerRead,
+    status_code=status.HTTP_201_CREATED,
+)
+async def add_ticker(
+    payload: TickerAdd,
+    watchlist_id: Annotated[int, Path(ge=1)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> TickerRead:
+    """Добавляет тикер в список. Создаёт тикер в БД, если его там ещё нет."""
+    watchlist = await watchlist_service.get_watchlist(session, watchlist_id)
+    ticker = await ticker_service.get_or_create_ticker(session, payload.symbol, payload.title)
+    await ticker_service.attach_ticker_to_watchlist(session, watchlist, ticker)
+    await session.commit()
+    return TickerRead.model_validate(ticker)
+
+
+@router.delete(
+    "/{watchlist_id}/tickers/{symbol}",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+async def remove_ticker(
+    watchlist_id: Annotated[int, Path(ge=1)],
+    symbol: Annotated[str, Path()],
+    session: Annotated[AsyncSession, Depends(get_session)],
+) -> None:
+    """Убирает тикер из списка по символу."""
+    watchlist = await watchlist_service.get_watchlist(session, watchlist_id)
+    removed = await ticker_service.detach_ticker_from_watchlist(session, watchlist, symbol.upper())
+    if not removed:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Ticker {symbol} is not in watchlist {watchlist_id}",
+        )
+    await session.commit()
