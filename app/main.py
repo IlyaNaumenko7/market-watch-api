@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from fastapi import FastAPI
+from fastapi.responses import RedirectResponse
 
 from app.api.health import router as health_router
+from app.api.watchlists import router as watchlists_router
 from app.core.config import get_settings
-from fastapi.responses import RedirectResponse
 
 
 def create_app() -> FastAPI:
@@ -17,13 +18,14 @@ def create_app() -> FastAPI:
         version=settings.app_version,
         debug=settings.debug,
     )
+    application.include_router(health_router)
+    application.include_router(watchlists_router)
 
     @application.get("/", include_in_schema=False)
     async def root() -> RedirectResponse:
         """Корень ведёт в интерактивную документацию."""
         return RedirectResponse(url="/docs")
 
-    application.include_router(health_router)
     return application
 
 
