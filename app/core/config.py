@@ -16,6 +16,8 @@ class Settings(BaseSettings):
     app_version: str = "0.1.0"
     debug: bool = False
     database_url: str = "postgresql+psycopg://market:market@localhost:5432/market_watch"
+    quote_provider: str = "fake"
+    http_timeout: float = 10.0
 
 
 @lru_cache(maxsize=1)

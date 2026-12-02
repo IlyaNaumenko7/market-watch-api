@@ -1,17 +1,25 @@
-"""CRUD для списков наблюдения."""
+"""CRUD для списков наблюдения и загрузка котировок."""
 
 from __future__ import annotations
 
+from datetime import date, timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.deps import get_quote_provider
+from app.clients.quotes import QuoteProvider
 from app.db.session import get_session
 from app.schemas.pagination import Page, PaginationParams
 from app.schemas.ticker import TickerAdd, TickerRead
-from app.schemas.watchlist import WatchlistCreate, WatchlistRead, WatchlistUpdate
-from app.services import ticker_service, watchlist_service
+from app.schemas.watchlist import (
+    RefreshResult,
+    WatchlistCreate,
+    WatchlistRead,
+    WatchlistUpdate,
+)
+from app.services import quote_service, ticker_service, watchlist_service
 
 router = APIRouter(prefix="/watchlists", tags=["watchlists"])
 
@@ -109,3 +117,18 @@ async def remove_ticker(
             detail=f"Ticker {symbol} is not in watchlist {watchlist_id}",
         )
     await session.commit()
+
+
+@router.post("/{watchlist_id}/refresh", response_model=RefreshResult)
+async def refresh_quotes(
+    watchlist_id: Annotated[int, Path(ge=1)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    provider: Annotated[QuoteProvider, Depends(get_quote_provider)],
+    days: Annotated[int, Query(ge=1, le=1000)] = 90,
+) -> RefreshResult:
+    """Загружает котировки тикеров списка за последние days дней."""
+    watchlist = await watchlist_service.get_watchlist(session, watchlist_id)
+    end = date.today()
+    start = end - timedelta(days=days)
+    saved = await quote_service.refresh_watchlist(session, watchlist, provider, start, end)
+    return RefreshResult(tickers=len(watchlist.tickers), rows=saved)

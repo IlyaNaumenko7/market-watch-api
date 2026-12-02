@@ -33,3 +33,10 @@ class WatchlistRead(BaseModel):
     description: str | None
     created_at: datetime
     tickers: list[TickerRead] = []
+
+
+class RefreshResult(BaseModel):
+    """Итог обновления котировок."""
+
+    tickers: int
+    rows: int
