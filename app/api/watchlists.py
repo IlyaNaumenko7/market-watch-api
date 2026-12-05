@@ -19,7 +19,8 @@ from app.schemas.watchlist import (
     WatchlistRead,
     WatchlistUpdate,
 )
-from app.services import quote_service, ticker_service, watchlist_service
+from app.services import indicator_service, quote_service, ticker_service, watchlist_service
+from app.schemas.indicator import IndicatorPoint, IndicatorSeries
 
 router = APIRouter(prefix="/watchlists", tags=["watchlists"])
 
@@ -132,3 +133,31 @@ async def refresh_quotes(
     start = end - timedelta(days=days)
     saved = await quote_service.refresh_watchlist(session, watchlist, provider, start, end)
     return RefreshResult(tickers=len(watchlist.tickers), rows=saved)
+
+
+@router.get("/{watchlist_id}/indicators", response_model=IndicatorSeries)
+async def get_indicators(
+    watchlist_id: Annotated[int, Path(ge=1)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    symbol: Annotated[str, Query(min_length=1, max_length=32)],
+    period: Annotated[int, Query(ge=2, le=200)] = 20,
+) -> IndicatorSeries:
+    """SMA считается в Postgres, EMA и RSI — по выбранному ряду закрытий."""
+    watchlist = await watchlist_service.get_watchlist(session, watchlist_id)
+    ticker = next((item for item in watchlist.tickers if item.symbol == symbol.upper()), None)
+    if ticker is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Ticker {symbol} is not in watchlist {watchlist_id}",
+        )
+
+    rows = await indicator_service.fetch_closes_with_sma(session, ticker.id, period)
+    closes = [close for _, close, _ in rows]
+    ema_values = indicator_service.compute_ema(closes, period)
+    rsi_values = indicator_service.compute_rsi(closes, period)
+
+    points = [
+        IndicatorPoint(trade_date=trade_date, close=close, sma=sma, ema=ema, rsi=rsi)
+        for (trade_date, close, sma), ema, rsi in zip(rows, ema_values, rsi_values, strict=True)
+    ]
+    return IndicatorSeries(symbol=ticker.symbol, period=period, points=points)
